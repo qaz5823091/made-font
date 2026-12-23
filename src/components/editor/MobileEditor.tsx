@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { flushSync } from "react-dom"
 import {
   AlignCenter,
   AlignLeft,
@@ -64,6 +65,7 @@ import {
 } from "@/lib/color"
 import { useI18n } from "@/lib/i18n"
 import { useFlashToast } from "@/lib/useFlashToast"
+import { useOnScreenKeyboard } from "@/lib/useOnScreenKeyboard"
 import { buildExportConfig, track } from "@/lib/analytics"
 import { EmojiFontPicker } from "./EmojiFontPicker"
 
@@ -114,7 +116,6 @@ export function MobileEditor({
   const { toast, flash } = useFlashToast()
   const [fontReady, setFontReady] = useState(false)
   const [openPanel, setOpenPanel] = useState<Panel>(null)
-  const [keyboardOffset, setKeyboardOffset] = useState(0)
   // Shared display size — both textarea (while editing) and canvas (preview)
   // render at this size, so the visual is consistent across modes. Auto-fit
   // shrinks this when content overflows the stage area.
@@ -130,6 +131,10 @@ export function MobileEditor({
   const customFonts = useCustomFonts()
   const familyBtnRef = useRef<HTMLButtonElement>(null)
   const familyPopoverRef = useRef<HTMLDivElement>(null)
+  const { panY, keyboardOffset } = useOnScreenKeyboard(editing, () => {
+    setEditing(false)
+    textareaRef.current?.blur()
+  })
 
   // Track stage width — feeds both the auto-fit loop and the canvas wrap width.
   useLayoutEffect(() => {
@@ -332,6 +337,8 @@ export function MobileEditor({
     style.linePreset,
     style.align,
     displaySize,
+    // The keyboard takes half the stage: re-fit, or the caret ends up under it.
+    keyboardOffset,
   ])
 
   // Mirror auto-fit for preview mode (not editing). Without this the initial
@@ -369,6 +376,8 @@ export function MobileEditor({
     text,
     style,
     displaySize,
+    // Until the webfont is in, this measures the browser's fallback font.
+    fontReady,
     t,
   ])
 
@@ -433,41 +442,23 @@ export function MobileEditor({
   }
 
   const enterEditing = () => {
-    setOpenPanel(null)
-    setEditing(true)
-    requestAnimationFrame(() => textareaRef.current?.focus())
+    // iOS only raises the keyboard for a focus() made inside the tap itself, so
+    // the textarea has to be in the DOM before this handler returns.
+    flushSync(() => {
+      setOpenPanel(null)
+      setEditing(true)
+    })
+    textareaRef.current?.focus()
   }
 
-  // Keep a ref so the visualViewport handler can read editing state without
-  // re-subscribing every time it changes.
+  // Read by preserveFocusIfEditing.
   const editingRef = useRef(editing)
   useEffect(() => { editingRef.current = editing }, [editing])
-
-  // Single visualViewport effect: tracks keyboard height for toolbar offset,
-  // and detects keyboard dismissal when onBlur doesn't fire (iOS Done / Android back).
-  useEffect(() => {
-    const vv = window.visualViewport
-    if (!vv) return
-    const update = () => {
-      const offset = Math.max(0, window.innerHeight - vv.offsetTop - vv.height)
-      setKeyboardOffset(offset)
-      if (editingRef.current && offset < 50) {
-        setEditing(false)
-        textareaRef.current?.blur()
-      }
-    }
-    vv.addEventListener("resize", update)
-    vv.addEventListener("scroll", update)
-    return () => {
-      vv.removeEventListener("resize", update)
-      vv.removeEventListener("scroll", update)
-    }
-  }, [])
 
   return (
     <div
       className="relative h-full w-full overflow-hidden"
-      style={checkerBackgroundStyle(style.color)}
+      style={{ ...checkerBackgroundStyle(style.color), top: panY }}
     >
       {/* Stage — shared bounds for preview canvas + edit textarea so visuals match */}
       <div
@@ -516,7 +507,12 @@ export function MobileEditor({
               ref={textareaRef}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onBlur={() => setEditing(false)}
+              onBlur={(e) => {
+                // Still the active element = the whole window lost focus (e.g.
+                // the OS input-method picker), not the user leaving the text.
+                if (document.activeElement === e.currentTarget) return
+                setEditing(false)
+              }}
               rows={1}
               wrap="off"
               className="block h-full w-full resize-none overflow-hidden border-0 bg-transparent outline-none"
