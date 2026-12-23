@@ -119,7 +119,7 @@ const ZH: Messages = {
     "在其他 App 選取文字 → 分享 → MadeFont，選「快速複製」直接用上次的樣式出圖進剪貼簿，接著會自動關閉、回到原本的 App 貼上（有些瀏覽器不允許自動關閉，手動切回去就好）；或選「自訂調整」進編輯器。",
   "help.usage.share.android.title": "Android／桌面版 Chrome、Edge",
   "help.usage.share.android.body":
-    "必須先安裝（網址列的「安裝」或選單中的「加到主畫面」）後，MadeFont 才會出現在系統分享選單。",
+    "要先安裝，MadeFont 才會出現在系統分享選單：點網址列的「安裝」，或瀏覽器選單裡的「安裝並建立捷徑」（舊版 Chrome 叫「加到主畫面」）。",
   "help.usage.share.ios.title": "iOS／iPadOS",
   "help.usage.share.ios.body":
     "Safari 不支援網頁分享目標（加到主畫面也一樣）。",
@@ -306,7 +306,7 @@ const EN: Messages = {
     "In any other app, select text → Share → MadeFont. Pick “Quick copy” to render it with your last style straight onto the clipboard — the window then closes itself so you land back where you shared from, ready to paste (some browsers won't allow that; just switch back yourself). Or pick “Adjust it myself” to open the editor.",
   "help.usage.share.android.title": "Android / desktop Chrome, Edge",
   "help.usage.share.android.body":
-    "You have to install the app first (the Install button in the address bar, or “Add to Home screen” in the menu) before MadeFont shows up in the system share sheet.",
+    "You have to install the app before MadeFont shows up in the system share sheet: tap Install in the address bar, or “Install and create shortcut” in the browser menu (“Add to Home screen” in older Chrome).",
   "help.usage.share.ios.title": "iOS / iPadOS",
   "help.usage.share.ios.body":
     "Safari does not support web share targets — adding to the Home screen doesn't help either.",
