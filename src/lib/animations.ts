@@ -64,6 +64,7 @@ function fitScaleForAnimation(
       break
     }
     case "fade":
+      break
     case "marquee":
       return 1
   }
@@ -104,6 +105,17 @@ export function drawAnimationFrame(
   // Measure text up-front so layout-dependent animations (marquee) can use it.
   ctx.font = cssFontShorthand(style)
   const metrics = measureText(ctx, text || " ", style)
+  // Reuse the curved-text layout so the slider keeps working in animation mode.
+  const arc =
+    style.curve !== 0
+      ? layoutCurvedText(ctx, text || " ", style, style.curve)
+      : null
+  // An arc joins all lines into one, which can be far wider than any of them. A
+  // single line only gets narrower when bent, so its straight size will do.
+  const textSize =
+    arc && metrics.lines.length > 1
+      ? arc
+      : { width: metrics.inkWidth, height: metrics.height }
   const fontPx = stylePx(style)
   // Decide how much to shrink the text so its animation-extended bbox stays
   // inside the canvas with a small visual margin on every side. We base this
@@ -113,8 +125,8 @@ export function drawAnimationFrame(
   const outlineRoom = outlineRadius(style) * 2
   const fitScale = fitScaleForAnimation(
     kind,
-    metrics.inkWidth + outlineRoom,
-    metrics.height + outlineRoom,
+    textSize.width + outlineRoom,
+    textSize.height + outlineRoom,
     minSide,
     fontPx,
   )
@@ -153,7 +165,7 @@ export function drawAnimationFrame(
       // Slide horizontally across the canvas + text width so the text fully
       // exits one side and re-enters the other. Width here is in pre-scale
       // canvas units; since fitScale is 1 for marquee, no conversion needed.
-      const reach = width / 2 + metrics.inkWidth / 2 + fontPx * 0.5
+      const reach = width / 2 + textSize.width / 2 + fontPx * 0.5
       const dx = reach - t * reach * 2
       ctx.translate(dx, 0)
       break
@@ -176,37 +188,46 @@ export function drawAnimationFrame(
   // looks like what was on screen.
   const noShadow = { shadow: false }
 
-  if (style.curve !== 0) {
-    // Reuse the curved-text layout so the slider keeps working in animation
-    // mode. The layout's `draw` paints around its own origin (top-left of
-    // the layout bbox), so we shift to the bbox's center.
-    const layout = layoutCurvedText(ctx, text || " ", style, style.curve)
+  if (arc) {
+    // The layout's `draw` paints around its own origin (top-left of the layout
+    // bbox), so we shift to the bbox's center.
     paintText(
       ctx,
       style,
-      (c, pass) => layout.draw(c, -layout.width / 2, -layout.height / 2, pass),
+      (c, pass) => arc.draw(c, -arc.width / 2, -arc.height / 2, pass),
       noShadow,
     )
   } else if (kind === "wave") {
     // Per-character vertical sine. Each glyph wobbles based on its index so
     // the wave actually propagates across the text rather than translating
     // the whole block.
-    const flat = (text || " ").replace(/\n+/g, " ")
-    // Grapheme clusters so a ZWJ emoji wobbles as one glyph instead of coming
-    // apart into its component code points.
-    const chars = segmentGraphemes(flat)
-    const widths = chars.map((c) =>
-      Math.max(measureStyledLine(ctx, c, centered).width, 1),
-    )
-    const totalW = widths.reduce((a, b) => a + b, 0)
+    const lines = metrics.lines.map((line) => {
+      // Grapheme clusters so a ZWJ emoji wobbles as one glyph instead of coming
+      // apart into its component code points.
+      const chars = segmentGraphemes(line)
+      const widths = chars.map((c) =>
+        Math.max(measureStyledLine(ctx, c, centered).width, 1),
+      )
+      return { chars, widths, totalW: widths.reduce((a, b) => a + b, 0) }
+    })
+    const longest = Math.max(...lines.map(({ chars }) => chars.length))
     const amp = fontPx * 0.15
     const drawWave = (c: CanvasRenderingContext2D, pass: PaintPass) => {
-      let cursor = -totalW / 2
-      for (let i = 0; i < chars.length; i++) {
-        const phase = t * Math.PI * 2 - (i / Math.max(1, chars.length - 1)) * Math.PI * 2
-        const dy = Math.sin(phase) * amp
-        drawStyledLine(c, chars[i], centered, cursor + widths[i] / 2, dy, pass)
-        cursor += widths[i]
+      let cursorY = -metrics.height / 2 + metrics.lineHeightPx / 2
+      for (const { chars, widths, totalW } of lines) {
+        // Lines are centered, so count from the longest one: glyphs above each
+        // other then move together instead of bumping into one another.
+        const indent = (longest - chars.length) / 2
+        let cursor = -totalW / 2
+        for (let i = 0; i < chars.length; i++) {
+          const phase =
+            t * Math.PI * 2 -
+            ((indent + i) / Math.max(1, longest - 1)) * Math.PI * 2
+          const y = cursorY + Math.sin(phase) * amp
+          drawStyledLine(c, chars[i], centered, cursor + widths[i] / 2, y, pass)
+          cursor += widths[i]
+        }
+        cursorY += metrics.lineHeightPx
       }
     }
     paintText(ctx, centered, drawWave, noShadow)
