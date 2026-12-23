@@ -1066,6 +1066,13 @@ function BgIcon({
 }
 
 const WHEEL_SIZE = 160
+/**
+ * Hue runs clockwise from 12 o'clock and fades to white in the middle. These
+ * are the very colours `pick` computes, so what's under the finger is what the
+ * text turns into — change one and the other has to follow.
+ */
+const WHEEL_BACKGROUND =
+  "radial-gradient(closest-side, #fff, rgba(255,255,255,0)), conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)"
 
 function HueWheel({
   value,
@@ -1088,10 +1095,9 @@ function HueWheel({
     const dy = clientY - cy
     const radius = rect.width / 2
     const dist = Math.min(1, Math.hypot(dx, dy) / radius)
-    const angle = (Math.atan2(dy, dx) * 180) / Math.PI
+    const angle = (Math.atan2(dx, -dy) * 180) / Math.PI
     const hue = (angle + 360) % 360
-    const sat = Math.round(dist * 100)
-    const { r, g, b } = hslToRgb(hue, sat, 50)
+    const { r, g, b } = hslToRgb(hue, 100, 100 - dist * 50)
     onChange(rgbToHex(r, g, b))
   }
 
@@ -1108,22 +1114,19 @@ function HueWheel({
       onPointerMove={(e) => {
         if (e.buttons) pick(e.clientX, e.clientY)
       }}
-      onPointerUp={onCommit}
-      className="relative touch-none select-none rounded-full ring-1 ring-black/10"
+      // Not on pointerup: committing removes the wheel, and the click that ends
+      // a tap would then land on the canvas behind it and start text editing.
+      onTouchEnd={(e) => {
+        e.preventDefault()
+        onCommit()
+      }}
+      onMouseUp={onCommit}
+      className="touch-none select-none rounded-full ring-1 ring-black/10"
       style={{
         width: WHEEL_SIZE,
         height: WHEEL_SIZE,
-        background:
-          "conic-gradient(from 0deg, #ef4444, #f59e0b, #eab308, #84cc16, #10b981, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)",
+        background: WHEEL_BACKGROUND,
       }}
-    >
-      <div
-        className="pointer-events-none absolute inset-0 rounded-full"
-        style={{
-          background:
-            "radial-gradient(circle at center, rgba(255,255,255,1) 0%, rgba(255,255,255,0) 65%)",
-        }}
-      />
-    </div>
+    />
   )
 }
