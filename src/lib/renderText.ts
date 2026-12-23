@@ -34,6 +34,9 @@ export function renderTextToCanvas(
   mctx.font = cssFontShorthand(style)
   const pad = canvasPadding(style, BASE_PADDING)
   const { bg } = resolveColors(style)
+  // Follows the width in the bitmap's proportions. A fixed height would squeeze
+  // the text wherever the container is too narrow for the full width.
+  canvas.style.height = "auto"
 
   if (style.curve !== 0) {
     // Curve mode: lay out characters around a circle. Ignore the multi-line
@@ -45,7 +48,6 @@ export function renderTextToCanvas(
     canvas.width = cssWidth * dpr
     canvas.height = cssHeight * dpr
     canvas.style.width = `${cssWidth}px`
-    canvas.style.height = `${cssHeight}px`
 
     const ctx = canvas.getContext("2d")
     if (!ctx) return
@@ -67,7 +69,6 @@ export function renderTextToCanvas(
   canvas.width = cssWidth * dpr
   canvas.height = cssHeight * dpr
   canvas.style.width = `${cssWidth}px`
-  canvas.style.height = `${cssHeight}px`
 
   const ctx = canvas.getContext("2d")
   if (!ctx) return

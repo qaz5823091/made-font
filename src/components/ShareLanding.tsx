@@ -212,10 +212,12 @@ export function ShareLanding({ text, style, autoCopy, onCustom }: Props) {
                 </div>
               </div>
             )}
-            <div className="flex max-h-[45vh] items-center justify-center overflow-auto">
+            {/* The margin does the centering: items-center would push the top of
+                tall text out of the box, where scrolling can't reach it. */}
+            <div className="flex max-h-[45vh] overflow-auto">
               <canvas
                 ref={canvasRef}
-                className="max-w-full rounded-lg shadow-sm ring-1 ring-black/5"
+                className="m-auto max-w-full rounded-lg shadow-sm ring-1 ring-black/5"
               />
             </div>
           </div>
