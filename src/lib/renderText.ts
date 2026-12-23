@@ -4,6 +4,7 @@ import {
   drawStyledLine,
   layoutCurvedText,
   measureText,
+  paintText,
   resolveColors,
 } from "./canvas"
 import type { TextStyle } from "./types"
@@ -32,7 +33,7 @@ export function renderTextToCanvas(
   if (!mctx) return
   mctx.font = cssFontShorthand(style)
   const pad = canvasPadding(style, BASE_PADDING)
-  const { fg, bg } = resolveColors(style)
+  const { bg } = resolveColors(style)
 
   if (style.curve !== 0) {
     // Curve mode: lay out characters around a circle. Ignore the multi-line
@@ -56,8 +57,7 @@ export function renderTextToCanvas(
       ctx.fillRect(0, 0, cssWidth, cssHeight)
     }
 
-    ctx.fillStyle = fg
-    layout.draw(ctx, pad, pad)
+    paintText(ctx, style, (c, pass) => layout.draw(c, pad, pad, pass))
     return
   }
 
@@ -79,8 +79,8 @@ export function renderTextToCanvas(
     ctx.fillRect(0, 0, cssWidth, cssHeight)
   }
 
-  // font + textAlign are owned by drawStyledLine (they vary per emoji run).
-  ctx.fillStyle = fg
+  // Colors are owned by paintText; font + textAlign by drawStyledLine (they
+  // vary per emoji run).
   ctx.textBaseline = "middle"
 
   const anchorX =
@@ -90,9 +90,11 @@ export function renderTextToCanvas(
         ? cssWidth - pad
         : cssWidth / 2
 
-  let cursorY = pad + metrics.lineHeightPx / 2
-  for (const line of metrics.lines) {
-    drawStyledLine(ctx, line, style, anchorX, cursorY)
-    cursorY += metrics.lineHeightPx
-  }
+  paintText(ctx, style, (c, pass) => {
+    let cursorY = pad + metrics.lineHeightPx / 2
+    for (const line of metrics.lines) {
+      drawStyledLine(c, line, style, anchorX, cursorY, pass)
+      cursorY += metrics.lineHeightPx
+    }
+  })
 }

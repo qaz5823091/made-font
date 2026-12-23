@@ -1,4 +1,23 @@
-export type BgMode = "transparent" | "complement-bg" | "complement-text"
+/**
+ * How the chosen color and its complement are used. The two outline modes repeat
+ * the color pairing of the two background modes before them, with an outline
+ * around the glyphs in place of the filled background.
+ */
+export type BgMode =
+  | "transparent"
+  | "complement-bg"
+  | "complement-text"
+  | "complement-outline"
+  | "complement-text-outline"
+
+/** In the order the background button cycles through them. */
+export const BG_MODES: BgMode[] = [
+  "transparent",
+  "complement-bg",
+  "complement-text",
+  "complement-outline",
+  "complement-text-outline",
+]
 
 export type LinePreset = "S" | "M" | "L"
 

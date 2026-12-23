@@ -21,7 +21,7 @@ const ZH: Messages = {
   "panel.text.placeholder": "輸入文字…",
   "panel.text.charCount": "{n} 字",
   "panel.color": "顏色",
-  "panel.bg": "底色",
+  "panel.bg": "底色／外框",
   "panel.style": "字型樣式",
   "panel.family": "字型",
   "panel.emoji": "Emoji 字型",
@@ -42,6 +42,8 @@ const ZH: Messages = {
   "bg.transparent": "透明",
   "bg.complement-bg": "補色底",
   "bg.complement-text": "補色字",
+  "bg.complement-outline": "補色外框",
+  "bg.complement-text-outline": "補色字＋外框",
   "line.S": "緊",
   "line.M": "中",
   "line.L": "寬",
@@ -108,7 +110,7 @@ const ZH: Messages = {
   "help.usage.title": "怎麼用",
   "help.usage.pure.title": "純文字模式",
   "help.usage.pure.body":
-    "打字就會即時出現在畫布上。可以換字型、調顏色、底色、對齊跟行距。完成後按「複製圖片」或「下載圖片」就行。手機點畫布開始打字，桌機直接在下方輸入。",
+    "打字就會即時出現在畫布上。可以換字型、調顏色、底色或外框、對齊跟行距。完成後按「複製圖片」或「下載圖片」就行。手機點畫布開始打字，桌機直接在下方輸入。",
   "help.usage.image.title": "圖片合成模式",
   "help.usage.image.body":
     "之後會開放：放一張圖、把文字疊在上面，可以一直疊。複製跟下載的方式跟純文字模式一樣。",
@@ -204,7 +206,7 @@ const EN: Messages = {
   "panel.text.placeholder": "Type something…",
   "panel.text.charCount": "{n} chars",
   "panel.color": "Color",
-  "panel.bg": "Background",
+  "panel.bg": "Background / outline",
   "panel.style": "Style",
   "panel.family": "Family",
   "panel.emoji": "Emoji font",
@@ -225,6 +227,8 @@ const EN: Messages = {
   "bg.transparent": "Transparent",
   "bg.complement-bg": "Tinted bg",
   "bg.complement-text": "Tinted text",
+  "bg.complement-outline": "Tinted outline",
+  "bg.complement-text-outline": "Tinted text, outlined",
   "line.S": "Tight",
   "line.M": "Normal",
   "line.L": "Wide",
@@ -293,7 +297,7 @@ const EN: Messages = {
   "help.usage.title": "How to use",
   "help.usage.pure.title": "Text-only mode",
   "help.usage.pure.body":
-    "Type and you'll see it on the canvas right away. Pick a font, change colors, background, alignment and line spacing. When you're done, hit Copy or Download. On phone, tap the canvas to start typing; on desktop, type in the panel below.",
+    "Type and you'll see it on the canvas right away. Pick a font, change colors, background or outline, alignment and line spacing. When you're done, hit Copy or Download. On phone, tap the canvas to start typing; on desktop, type in the panel below.",
   "help.usage.image.title": "Image-overlay mode",
   "help.usage.image.body":
     "Coming soon — drop in an image and stack text on top. Copy and Download work the same as text-only mode.",

@@ -18,6 +18,7 @@ import {
 } from "@/lib/fonts"
 import { useCustomFonts, importCustomFont } from "@/lib/customFonts"
 import {
+  BG_MODES,
   LINE_PRESETS,
   SIZE_MAX,
   SIZE_MIN,
@@ -26,7 +27,8 @@ import {
   type LinePreset,
   type TextStyle,
 } from "@/lib/types"
-import { complementColor } from "@/lib/color"
+import { outlineTextShadow } from "@/lib/canvas"
+import { checkerBackgroundStyle, complementColor } from "@/lib/color"
 import { useI18n } from "@/lib/i18n"
 import { useHasFinePointer } from "@/lib/usePointer"
 import { track } from "@/lib/analytics"
@@ -55,8 +57,6 @@ const ALIGN_OPTS = [
   { v: "center" as const, Icon: AlignCenter },
   { v: "right" as const, Icon: AlignRight },
 ]
-
-const BG_MODES: BgMode[] = ["transparent", "complement-bg", "complement-text"]
 
 const FAMILY_LABELS: Record<string, string> = {
   GenYoMin2TW: "源樣明朝 GenYoMin2TW",
@@ -168,7 +168,7 @@ export function StyleControls({ style, onChange, onToast }: Props) {
 
         <div>
           <Label>{t("panel.bg")}</Label>
-          <div className="mt-1 grid grid-cols-3 gap-1">
+          <div className="mt-1 grid grid-cols-5 gap-1">
             {BG_MODES.map((v) => (
               <button
                 key={v}
@@ -462,12 +462,33 @@ function BgModePreview({
       </span>
     )
   }
+  if (mode === "complement-text") {
+    return (
+      <span
+        className="inline-flex h-full w-full items-center justify-center"
+        style={{ background: color }}
+      >
+        <span style={{ color: complement }}>Aa</span>
+      </span>
+    )
+  }
+  const [fill, outline] =
+    mode === "complement-outline" ? [color, complement] : [complement, color]
   return (
     <span
       className="inline-flex h-full w-full items-center justify-center"
-      style={{ background: color }}
+      style={{
+        ...checkerBackgroundStyle(outline),
+        backgroundSize: "6px 6px",
+        backgroundPosition: "0 0, 0 3px, 3px -3px, -3px 0",
+      }}
     >
-      <span style={{ color: complement }}>Aa</span>
+      <span
+        className="text-sm"
+        style={{ color: fill, textShadow: outlineTextShadow(outline) }}
+      >
+        Aa
+      </span>
     </span>
   )
 }

@@ -36,9 +36,10 @@ export type StyledLineMetrics = {
  * painted with a single font. Null is the signal to take the fast path, which
  * must stay byte-for-byte identical to the pre-emoji renderer — so we bail out
  * before touching the segmenter whenever the user is on the system emoji font.
+ * Unless there's an outline: emoji of any font need their own way of drawing it.
  */
 function styledRuns(line: string, style: TextStyle): TextRun[] | null {
-  if (style.emojiFamily === "system") return null
+  if (style.emojiFamily === "system" && !outlineRadius(style)) return null
   if (line.length === 0) return null
   const runs = splitEmojiRuns(line)
   if (!runs.some((r) => r.emoji)) return null
@@ -145,7 +146,8 @@ export function alignStartX(
 /**
  * Draws one line at `anchorX` honouring style.align, switching fonts per emoji
  * run when needed. `textBaseline` is the caller's business (all call sites use
- * "middle"); font and textAlign are owned by this function.
+ * "middle"); font and textAlign are owned by this function. `pass` comes from
+ * paintText.
  */
 export function drawStyledLine(
   ctx: CanvasRenderingContext2D,
@@ -153,6 +155,7 @@ export function drawStyledLine(
   style: TextStyle,
   anchorX: number,
   y: number,
+  pass: PaintPass = "fill",
 ): void {
   const mainFont = cssFontShorthand(style)
   const layout = styledRunLayout(ctx, line, style)
@@ -160,7 +163,7 @@ export function drawStyledLine(
   if (!layout) {
     ctx.font = mainFont
     ctx.textAlign = style.align
-    ctx.fillText(line, anchorX, y)
+    paintGlyphs(ctx, line, anchorX, y, pass, false)
     return
   }
 
@@ -174,10 +177,13 @@ export function drawStyledLine(
   for (let i = 0; i < layout.runs.length; i++) {
     const isEmoji = layout.runs[i].emoji
     ctx.font = isEmoji ? emojiFont : mainFont
-    ctx.fillText(
+    paintGlyphs(
+      ctx,
       layout.runs[i].text,
       startX + layout.offsets[i],
       isEmoji ? y + emojiDy : y,
+      pass,
+      isEmoji,
     )
   }
   ctx.font = mainFont
@@ -226,11 +232,15 @@ const BG_PADDING = 16
 /**
  * Canvas-edge padding around the text. Transparent stays on the caller's base
  * padding; with a background on, the visible frame is the bg itself, so the
- * text only needs a small constant gap from its edge.
+ * text only needs a small constant gap from its edge. An outline grows with the
+ * font, so at large sizes it needs more than the base or it would be cut off.
  */
 export function canvasPadding(style: TextStyle, basePadding: number): number {
-  if (style.bgMode === "transparent") return basePadding
-  return BG_PADDING
+  const { bg, outline } = resolveColors(style)
+  if (outline) {
+    return Math.max(basePadding, stylePx(style) * OUTLINE_REACH_EM + OUTLINE_GAP)
+  }
+  return bg ? BG_PADDING : basePadding
 }
 
 /**
@@ -311,6 +321,7 @@ export type CurvedLayout = {
     ctx: CanvasRenderingContext2D,
     originX: number,
     originY: number,
+    pass?: PaintPass,
   ) => void
 }
 
@@ -333,13 +344,14 @@ export function layoutCurvedText(
   // IVS sequence gets torn into separate glyphs spread around the arc.
   const chars = segmentGraphemes(flat)
   const safeChars = chars.length > 0 ? chars : [" "]
-  // "system" keeps every glyph on the main font, so we never even classify.
+  // "system" keeps every glyph on the main font, so we never even classify —
+  // unless there's an outline, which emoji of any font need drawn differently.
   const emojiFont =
     style.emojiFamily === "system" ? null : emojiFontShorthand(style)
   const emojiDy = emojiFont ? emojiBaselineOffset(style) : 0
-  const fonts = safeChars.map((c) =>
-    emojiFont && isEmojiGrapheme(c) ? emojiFont : mainFont,
-  )
+  const classify = emojiFont !== null || outlineRadius(style) > 0
+  const emojis = safeChars.map((c) => classify && isEmojiGrapheme(c))
+  const fonts = emojis.map((emoji) => (emoji && emojiFont) || mainFont)
   // Only touch ctx.font when the run actually changes; single-font text keeps
   // the original one-assignment behaviour.
   let measuringFont = mainFont
@@ -378,12 +390,19 @@ export function layoutCurvedText(
     angle: number
     width: number
     font: string
+    emoji: boolean
   }[] = []
   let cursor = 0
   for (let i = 0; i < safeChars.length; i++) {
     const center = cursor + widths[i] / 2
     const angle = center / radius - arcAngle / 2
-    positions.push({ ch: safeChars[i], angle, width: widths[i], font: fonts[i] })
+    positions.push({
+      ch: safeChars[i],
+      angle,
+      width: widths[i],
+      font: fonts[i],
+      emoji: emojis[i],
+    })
     cursor += widths[i]
   }
 
@@ -423,12 +442,13 @@ export function layoutCurvedText(
     ctx: CanvasRenderingContext2D,
     originX: number,
     originY: number,
+    pass: PaintPass = "fill",
   ) => {
     ctx.font = mainFont
     ctx.textBaseline = "middle"
     ctx.textAlign = "center"
     let drawingFont = mainFont
-    for (const { ch, angle, font } of positions) {
+    for (const { ch, angle, font, emoji } of positions) {
       if (font !== drawingFont) {
         ctx.font = font
         drawingFont = font
@@ -442,7 +462,7 @@ export function layoutCurvedText(
       ctx.translate(0, -sign * radius)
       // The frame is rotated with the glyph, so +y is "lower relative to this
       // character" on both the smile and the frown arc.
-      ctx.fillText(ch, 0, font === emojiFont ? emojiDy : 0)
+      paintGlyphs(ctx, ch, 0, font === emojiFont ? emojiDy : 0, pass, emoji)
       ctx.restore()
     }
   }
@@ -486,15 +506,276 @@ export function emojiBaselineOffset(style: TextStyle): number {
   return m ? m.baselineShift * stylePx(style) : 0
 }
 
-export function resolveColors(style: TextStyle): { fg: string; bg: string | null } {
-  switch (style.bgMode) {
+export type TextColors = {
+  fg: string
+  bg: string | null
+  /** Drawn around every glyph. Null in the modes without an outline. */
+  outline: string | null
+}
+
+export function resolveColors(style: TextStyle): TextColors {
+  const { color, bgMode } = style
+  switch (bgMode) {
     case "transparent":
-      return { fg: style.color, bg: null }
+      return { fg: color, bg: null, outline: null }
     case "complement-bg":
-      return { fg: style.color, bg: complementColor(style.color) }
+      return { fg: color, bg: complementColor(color), outline: null }
     case "complement-text":
-      return { fg: complementColor(style.color), bg: style.color }
+      return { fg: complementColor(color), bg: color, outline: null }
+    case "complement-outline":
+      return { fg: color, bg: null, outline: complementColor(color) }
+    case "complement-text-outline":
+      return { fg: complementColor(color), bg: null, outline: color }
   }
+}
+
+/**
+ * The color that touches whatever is behind the text: the outline if there is
+ * one, else the chosen color. Preview backdrops have to contrast with this.
+ */
+export function edgeColor(style: TextStyle): string {
+  return resolveColors(style).outline ?? style.color
+}
+
+/** Outline thickness outside the glyph, in em so the look survives resizing. */
+const OUTLINE_EM = 0.116
+const SHADOW_OFFSET_EM = 0.045
+const SHADOW_BLUR_EM = 0.05
+const SHADOW_COLOR = "rgba(0, 0, 0, 0.45)"
+
+/** How far the outline and its shadow reach past the glyphs. */
+const OUTLINE_REACH_EM = OUTLINE_EM + SHADOW_OFFSET_EM + SHADOW_BLUR_EM
+/** Breathing room between that and the canvas edge, in px. */
+const OUTLINE_GAP = 8
+
+/** Outline thickness in px, or 0 when the style has no outline. */
+export function outlineRadius(style: TextStyle): number {
+  return resolveColors(style).outline ? stylePx(style) * OUTLINE_EM : 0
+}
+
+/** Which half of the text a paintText callback is being asked to draw. */
+export type PaintPass = "outline" | "fill"
+
+/**
+ * Paints text in the style's colors, outline included. `draw` lays the text out
+ * on the ctx it is given and hands `pass` on to drawStyledLine / layout.draw.
+ *
+ * It runs once per pass because every outline has to be down before the first
+ * fill: an outline reaches into the neighbouring glyphs and would paint over
+ * the ones already finished.
+ */
+export function paintText(
+  ctx: CanvasRenderingContext2D,
+  style: TextStyle,
+  draw: (ctx: CanvasRenderingContext2D, pass: PaintPass) => void,
+  { shadow = true }: { shadow?: boolean } = {},
+): void {
+  const { fg, outline } = resolveColors(style)
+  if (!outline) {
+    ctx.fillStyle = fg
+    draw(ctx, "fill")
+    return
+  }
+
+  const r = outlineRadius(style)
+  const paint = (target: CanvasRenderingContext2D) => {
+    target.save()
+    target.strokeStyle = outline
+    target.lineWidth = r * 2
+    target.lineJoin = "round"
+    target.lineCap = "round"
+    // Stroking a closed contour leaves a hole wherever a counter is narrower
+    // than the outline (the 口 in 記, mostly in rounded fonts). Cut into short
+    // dashes it covers the same area, but as solid capsules with no inside.
+    target.setLineDash([r, 0.001])
+    draw(target, "outline")
+    target.restore()
+    target.fillStyle = fg
+    draw(target, "fill")
+  }
+
+  // Opacity and shadow belong to the finished text as a whole. Applied stroke
+  // by stroke, the outline would shine through the letters and every glyph
+  // would cast a shadow on the one before it.
+  const layer =
+    shadow || ctx.globalAlpha < 1
+      ? scratchContext("layer", ctx.canvas.width, ctx.canvas.height)
+      : null
+  if (!layer) {
+    paint(ctx)
+    return
+  }
+  const m = ctx.getTransform()
+  layer.setTransform(m)
+  layer.textBaseline = ctx.textBaseline
+  paint(layer)
+  ctx.save()
+  ctx.resetTransform()
+  if (shadow) {
+    // Canvas shadows ignore the transform, so they are scaled by hand.
+    const em = stylePx(style) * Math.hypot(m.a, m.b)
+    ctx.shadowColor = SHADOW_COLOR
+    ctx.shadowOffsetY = em * SHADOW_OFFSET_EM
+    ctx.shadowBlur = em * SHADOW_BLUR_EM
+  }
+  ctx.drawImage(layer.canvas, 0, 0)
+  ctx.restore()
+}
+
+function paintGlyphs(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  pass: PaintPass,
+  emoji: boolean,
+): void {
+  if (pass === "fill") ctx.fillText(text, x, y)
+  else if (emoji) outlineEmoji(ctx, text, x, y)
+  else ctx.strokeText(text, x, y)
+}
+
+/**
+ * Evenly spaced points on a circle. Drawing a shape at each of them grows it by
+ * the radius in every direction; smaller rings on top close the gap that leaves
+ * around details thinner than the outline.
+ */
+function ring(radius: number, count: number): { dx: number; dy: number }[] {
+  return Array.from({ length: count }, (_, i) => {
+    const angle = (i / count) * Math.PI * 2
+    return { dx: radius * Math.cos(angle), dy: radius * Math.sin(angle) }
+  })
+}
+
+const TEXT_SHADOW_OFFSETS = [
+  // Dense, or strokes that taper to a point get an outline like a comb.
+  ...ring(OUTLINE_EM, 64),
+  ...ring((OUTLINE_EM * 2) / 3, 16),
+  ...ring(OUTLINE_EM / 3, 8),
+]
+
+/**
+ * The outline for text in the DOM, as a CSS text-shadow. The obvious
+ * -webkit-text-stroke skips emoji and gets spiky corners in Chrome.
+ */
+export function outlineTextShadow(color: string): string {
+  return TEXT_SHADOW_OFFSETS.map(
+    ({ dx, dy }) => `${dx.toFixed(4)}em ${dy.toFixed(4)}em ${color}`,
+  ).join()
+}
+
+/**
+ * Finished emoji outlines, oldest first. They only depend on the text and the
+ * style, while previews redraw on every keystroke and animation frame — and
+ * decoding a color emoji that often is what makes an animation stutter.
+ */
+const emojiOutlines = new Map<string, HTMLCanvasElement>()
+const MAX_EMOJI_OUTLINES = 12
+
+/**
+ * Outlines color emoji, which strokeText ignores: they are pictures, not paths.
+ * Color and width come from the stroke state paintText set up.
+ */
+function outlineEmoji(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+): void {
+  const r = ctx.lineWidth / 2
+  const m = ctx.getTransform()
+  // At least the resolution it will be shown at, in steps of √2 so that the
+  // pulse animation, which rescales on every frame, can keep using the same one.
+  const steps = Math.ceil(Math.log2(Math.hypot(m.a, m.b)) * 2 - 1e-6)
+  const scale = 2 ** (steps / 2)
+  // Twice the radius: some emoji fonts paint slightly outside their ink box.
+  const box = ctx.measureText(text)
+  const left = box.actualBoundingBoxLeft + r * 2
+  const top = box.actualBoundingBoxAscent + r * 2
+  const w = Math.ceil((left + box.actualBoundingBoxRight + r * 2) * scale)
+  const h = Math.ceil((top + box.actualBoundingBoxDescent + r * 2) * scale)
+  if (!(w > 0 && h > 0)) return
+
+  // w and h are in the key for the sake of webfonts: ctx.font reads the same
+  // before and after one has loaded, but the glyph and its box do not.
+  const key = [text, ctx.font, ctx.strokeStyle, scale, w, h].join("|")
+  let outline = emojiOutlines.get(key)
+  if (!outline) {
+    const glyph = scratchContext("emoji", w, h)
+    if (!glyph) return
+    glyph.scale(scale, scale)
+    glyph.font = ctx.font
+    glyph.textAlign = ctx.textAlign
+    glyph.textBaseline = ctx.textBaseline
+    glyph.fillText(text, left, top)
+    // Squares the alpha. Some artwork has specks too faint to see (Apple's 😂),
+    // which would otherwise add up to visible rings.
+    glyph.resetTransform()
+    glyph.globalCompositeOperation = "destination-in"
+    glyph.drawImage(glyph.canvas, 0, 0)
+    outline = document.createElement("canvas")
+    outline.width = w
+    outline.height = h
+    growSilhouette(glyph.canvas, r * scale, ctx.strokeStyle, outline)
+    for (const oldest of emojiOutlines.keys()) {
+      if (emojiOutlines.size < MAX_EMOJI_OUTLINES) break
+      emojiOutlines.delete(oldest)
+    }
+    emojiOutlines.set(key, outline)
+  }
+  ctx.drawImage(outline, x - left, y - top, w / scale, h / scale)
+}
+
+/** Paints `source`'s silhouette, grown by `radius` px and in one flat color. */
+function growSilhouette(
+  source: HTMLCanvasElement,
+  radius: number,
+  color: CanvasRenderingContext2D["fillStyle"],
+  target: HTMLCanvasElement,
+): void {
+  const { width, height } = source
+  const thick = scratchContext("thickEmoji", width, height)
+  const grown = target.getContext("2d")
+  if (!thick || !grown) return
+
+  // Two steps. One big ring would need far more points to keep hair-thin tips
+  // (the sparkles in ✨) from coming out as a comb, so thicken them a bit first.
+  for (const { dx, dy } of [...ring(radius * 0.15, 12), ...ring(0, 1)]) {
+    thick.drawImage(source, dx, dy)
+  }
+  for (const { dx, dy } of [
+    ...ring(radius * 0.85, 48),
+    ...ring(radius * 0.55, 16),
+    ...ring(radius * 0.27, 8),
+    ...ring(0, 1),
+  ]) {
+    grown.drawImage(thick.canvas, dx, dy)
+  }
+  grown.globalCompositeOperation = "source-in"
+  grown.fillStyle = color
+  grown.fillRect(0, 0, width, height)
+}
+
+const scratch = new Map<string, HTMLCanvasElement>()
+
+/**
+ * A cleared offscreen context, reused per `name`: previews redraw on every
+ * keystroke and animation frame, too often to allocate a canvas each time.
+ */
+function scratchContext(
+  name: string,
+  width: number,
+  height: number,
+): CanvasRenderingContext2D | null {
+  let canvas = scratch.get(name)
+  if (!canvas) {
+    canvas = document.createElement("canvas")
+    scratch.set(name, canvas)
+  }
+  // Assigning the size also clears the canvas and resets its context.
+  canvas.width = width
+  canvas.height = height
+  return canvas.getContext("2d")
 }
 
 /**
@@ -508,7 +789,7 @@ export function drawLayer(
 ): void {
   const { style, text, x, y, rotation } = layer
   const metrics = measureText(ctx, text, style)
-  const { fg, bg } = resolveColors(style)
+  const { bg } = resolveColors(style)
 
   ctx.save()
   ctx.translate(x * dpr, y * dpr)
@@ -525,12 +806,11 @@ export function drawLayer(
     ctx.fill()
   }
 
-  // font + textAlign are owned by drawStyledLine (they vary per emoji run).
-  ctx.fillStyle = fg
+  // Colors are owned by paintText; font + textAlign by drawStyledLine (they
+  // vary per emoji run).
   ctx.textBaseline = "middle"
 
   const totalHeight = metrics.height
-  let cursorY = -totalHeight / 2 + metrics.lineHeightPx / 2
   const anchorX =
     style.align === "left"
       ? -metrics.width / 2
@@ -538,10 +818,13 @@ export function drawLayer(
         ? metrics.width / 2
         : 0
 
-  for (const line of metrics.lines) {
-    drawStyledLine(ctx, line, style, anchorX, cursorY)
-    cursorY += metrics.lineHeightPx
-  }
+  paintText(ctx, style, (c, pass) => {
+    let cursorY = -totalHeight / 2 + metrics.lineHeightPx / 2
+    for (const line of metrics.lines) {
+      drawStyledLine(c, line, style, anchorX, cursorY, pass)
+      cursorY += metrics.lineHeightPx
+    }
+  })
 
   ctx.restore()
 }

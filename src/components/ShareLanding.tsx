@@ -3,6 +3,8 @@ import { Copy, Loader2, SlidersHorizontal } from "lucide-react"
 import { ensureFontLoaded } from "@/lib/fonts"
 import { ensureEmojiFontLoaded, textHasEmoji } from "@/lib/emojiFonts"
 import { renderTextToCanvas } from "@/lib/renderText"
+import { resolveColors } from "@/lib/canvas"
+import { solidBackdropColor } from "@/lib/color"
 import { canvasToPngBlob, copyBlobToClipboard } from "@/lib/export"
 import { useI18n } from "@/lib/i18n"
 import { useMediaQuery } from "@/lib/useMediaQuery"
@@ -76,6 +78,7 @@ export function ShareLanding({ text, style, autoCopy, onCustom }: Props) {
   }, [style.family, style.bold, style.italic, style.emojiFamily, hasEmoji])
 
   const source = isDesktop ? "desktop" : "mobile"
+  const { outline } = resolveColors(style)
 
   /**
    * Drops a pending auto-close and blocks any later one — a copy still in
@@ -194,7 +197,13 @@ export function ShareLanding({ text, style, autoCopy, onCustom }: Props) {
         <div className="mx-auto flex w-full max-w-md flex-col gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <p className="text-xs text-muted-foreground">{t("share.subtitle")}</p>
 
-          <div className="relative rounded-xl border bg-muted/30 p-3">
+          <div
+            className="relative rounded-xl border bg-muted/30 p-3"
+            // A light outline would be invisible on the light card.
+            style={
+              outline ? { backgroundColor: solidBackdropColor(outline) } : undefined
+            }
+          >
             {!fontReady && (
               <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-white/70 backdrop-blur-sm dark:bg-black/40">
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">

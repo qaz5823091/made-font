@@ -1,8 +1,8 @@
 import {
+  BG_MODES,
   DEFAULT_STYLE,
   LINE_PRESETS,
   clampSize,
-  type BgMode,
   type EmojiFamilyId,
   type TextStyle,
 } from "./types"
@@ -14,7 +14,6 @@ export type Prefs = {
   style: TextStyle
 }
 
-const BG_MODES: BgMode[] = ["transparent", "complement-bg", "complement-text"]
 const ALIGNS: TextStyle["align"][] = ["left", "center", "right"]
 const EMOJI_FAMILIES: EmojiFamilyId[] = ["system", "apple", "twemoji", "noto"]
 const COLOR_RE = /^#[0-9a-fA-F]{3,8}$/

@@ -3,6 +3,7 @@ import { Copy, Download, Film, Loader2 } from "lucide-react"
 import { ensureFontLoaded } from "@/lib/fonts"
 import { ensureEmojiFontLoaded, textHasEmoji } from "@/lib/emojiFonts"
 import { renderTextToCanvas } from "@/lib/renderText"
+import { edgeColor } from "@/lib/canvas"
 import { checkerBackgroundStyle } from "@/lib/color"
 import {
   SIZE_MAX,
@@ -129,7 +130,7 @@ export function PureEditor({ text, setText, style, setStyle, onOpenAnimation }: 
       <div className="relative flex-1 min-h-0">
         <div
           className="absolute inset-0 overflow-auto"
-          style={checkerBackgroundStyle(style.color)}
+          style={checkerBackgroundStyle(edgeColor(style))}
         >
           <div className="flex min-h-full items-center justify-center p-3">
           <div className="relative">

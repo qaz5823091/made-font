@@ -28,6 +28,7 @@ import {
   timestampedName,
 } from "@/lib/export"
 import { renderGif } from "@/lib/gifExport"
+import { edgeColor, resolveColors } from "@/lib/canvas"
 import { solidBackdropColor } from "@/lib/color"
 import { useI18n } from "@/lib/i18n"
 import { buildGifExportConfig, track } from "@/lib/analytics"
@@ -138,6 +139,7 @@ export function AnimationStudio({ text, style, onClose }: Props) {
       const FRAMES = 30
       const totalDur = durationMs(speed)
       const frameDelayMs = Math.max(20, Math.round(totalDur / FRAMES))
+      const { bg, outline } = resolveColors(style)
       setExporting(action)
       try {
         return await renderGif({
@@ -145,9 +147,14 @@ export function AnimationStudio({ text, style, onClose }: Props) {
           height: cssSize,
           frameCount: FRAMES,
           frameDelayMs,
-          transparent: style.bgMode === "transparent",
+          transparent: bg === null,
           renderFrame: (ctx, tt) =>
-            drawAnimationFrame(ctx, text, style, cssSize, cssSize, kind, tt),
+            drawAnimationFrame(ctx, text, style, cssSize, cssSize, kind, tt, {
+              // GIF has no half-transparent pixels: the encoder drops faint
+              // dark ones but keeps faint light ones, so a fade would make the
+              // letters vanish from inside their outline, or the reverse.
+              hardAlpha: outline !== null,
+            }),
         })
       } finally {
         setExporting(null)
@@ -319,7 +326,7 @@ export function AnimationStudio({ text, style, onClose }: Props) {
           contrast backdrop so a transparent canvas stays readable. */}
       <div
         className="flex-1 min-h-0 overflow-auto"
-        style={{ backgroundColor: solidBackdropColor(style.color) }}
+        style={{ backgroundColor: solidBackdropColor(edgeColor(style)) }}
       >
         <div className="flex min-h-full items-center justify-center p-4 pt-14">
           <div

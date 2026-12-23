@@ -40,11 +40,15 @@ import {
   canvasPadding,
   cssFontShorthand,
   drawStyledLine,
+  edgeColor,
   layoutCurvedText,
   measureText,
+  outlineTextShadow,
+  paintText,
   resolveColors,
 } from "@/lib/canvas"
 import {
+  BG_MODES,
   LINE_PRESETS,
   styleLineHeight,
   type BgMode,
@@ -80,7 +84,6 @@ const SWATCHES = [
   "#8b5cf6",
   "#ec4899",
 ]
-const BG_MODES: BgMode[] = ["transparent", "complement-bg", "complement-text"]
 
 const FAMILY_LABELS: Record<string, string> = {
   GenYoMin2TW: "源樣明朝",
@@ -89,6 +92,40 @@ const FAMILY_LABELS: Record<string, string> = {
   Jersey10: "Jersey 10",
   ChenYuluoyanThin: "辰宇落雁體",
   BpmfZihiKaiStd: "字嗨注音標楷",
+}
+
+/**
+ * Largest size, up to style.size, at which the text plus its padding fits the
+ * box. measureText is emoji-run aware, so this accounts for emoji glyph widths
+ * exactly as draw() will.
+ */
+function fitTextSize(
+  text: string,
+  style: TextStyle,
+  maxW: number,
+  maxH = Infinity,
+): number {
+  let size = style.size
+  const probe = document.createElement("canvas").getContext("2d")
+  if (!probe) return size
+  for (let i = 0; i < 24; i++) {
+    const metrics = measureText(probe, text, { ...style, size })
+    const ratioFor = (pad: number) =>
+      Math.min(
+        1,
+        Math.max(1, maxW - pad * 2) / metrics.inkWidth,
+        Math.max(1, maxH - pad * 2) / metrics.height,
+      )
+    // An outline shrinks along with the text, so ask for the padding of the
+    // size we're heading for, not of the one that turned out too big.
+    const fitted = { ...style, size: size * ratioFor(BASE_PADDING) }
+    const ratio = ratioFor(canvasPadding(fitted, BASE_PADDING))
+    if (ratio === 1) break
+    const next = Math.max(10, Math.floor(size * ratio * 0.97))
+    if (next === size) break
+    size = next
+  }
+  return size
 }
 
 type Panel = "color" | "curve" | "family" | null
@@ -196,18 +233,22 @@ export function MobileEditor({
     const placeholder = t("panel.text.placeholder")
     const drawText = isEmpty ? placeholder : text
     mctx.font = cssFontShorthand(effective)
-    const pad = canvasPadding(effective, BASE_PADDING)
     const cssWidth = stageW
-    const { fg, bg } = resolveColors(effective)
+    const { bg } = resolveColors(effective)
 
     if (effective.curve !== 0) {
       // Curve mode on mobile: lock width to stage, scale the natural curve
       // layout so it fits within (stageW - 2*pad) along its dominant axis,
       // then center it. Keeps the slider live-preview honest at any radius.
       const layout = layoutCurvedText(mctx, drawText, effective, effective.curve)
-      const target = Math.max(1, cssWidth - pad * 2)
       const naturalMax = Math.max(layout.width, layout.height, 1)
-      const scale = Math.min(1, target / naturalMax)
+      const fitScale = (p: number) =>
+        Math.min(1, Math.max(1, cssWidth - p * 2) / naturalMax)
+      // An outline shrinks along with the layout, so ask for the padding of the
+      // text at the size it will end up, not at its natural size.
+      const fittedSize = effective.size * fitScale(BASE_PADDING)
+      const pad = canvasPadding({ ...effective, size: fittedSize }, BASE_PADDING)
+      const scale = fitScale(pad)
       const cssHeight = Math.max(Math.ceil(layout.height * scale + pad * 2), 64)
       canvas.width = cssWidth * dpr
       canvas.height = cssHeight * dpr
@@ -221,19 +262,19 @@ export function MobileEditor({
         ctx.fillStyle = bg
         ctx.fillRect(0, 0, cssWidth, cssHeight)
       }
-      ctx.fillStyle = fg
       ctx.globalAlpha = isEmpty ? 0.35 : 1
       // Center the (scaled) layout inside the canvas.
       ctx.save()
       ctx.translate(cssWidth / 2, cssHeight / 2)
       ctx.scale(scale, scale)
       ctx.translate(-layout.width / 2, -layout.height / 2)
-      layout.draw(ctx, 0, 0)
+      paintText(ctx, effective, (c, pass) => layout.draw(c, 0, 0, pass))
       ctx.restore()
       ctx.globalAlpha = 1
       return
     }
 
+    const pad = canvasPadding(effective, BASE_PADDING)
     const metrics = measureText(mctx, drawText, effective)
     const cssHeight = Math.max(Math.ceil(metrics.height + pad * 2), 64)
     canvas.width = cssWidth * dpr
@@ -248,8 +289,8 @@ export function MobileEditor({
       ctx.fillStyle = bg
       ctx.fillRect(0, 0, cssWidth, cssHeight)
     }
-    // font + textAlign are owned by drawStyledLine (they vary per emoji run).
-    ctx.fillStyle = fg
+    // Colors are owned by paintText; font + textAlign by drawStyledLine (they
+    // vary per emoji run).
     ctx.globalAlpha = isEmpty ? 0.35 : 1
     ctx.textBaseline = "middle"
     const anchorX =
@@ -258,11 +299,13 @@ export function MobileEditor({
         : effective.align === "right"
           ? cssWidth - pad
           : cssWidth / 2
-    let cursorY = pad + metrics.lineHeightPx / 2
-    for (const line of metrics.lines) {
-      drawStyledLine(ctx, line, effective, anchorX, cursorY)
-      cursorY += metrics.lineHeightPx
-    }
+    paintText(ctx, effective, (c, pass) => {
+      let cursorY = pad + metrics.lineHeightPx / 2
+      for (const line of metrics.lines) {
+        drawStyledLine(c, line, effective, anchorX, cursorY, pass)
+        cursorY += metrics.lineHeightPx
+      }
+    })
     ctx.globalAlpha = 1
   }, [effective, text, stageW, t])
 
@@ -309,6 +352,13 @@ export function MobileEditor({
     const ta = textareaRef.current
     const stage = stageRef.current
     if (!ta || !stage) return
+    if (resolveColors(style).outline) {
+      // Here the padding is the textarea's own, and scrollWidth leaves the right
+      // half of it out: the outline would end up cut off on that side.
+      const fitted = fitTextSize(text, style, ta.clientWidth, ta.clientHeight)
+      if (fitted !== displaySize) setDisplaySize(fitted)
+      return
+    }
     let size = style.size
     ta.style.fontSize = `${size}px`
     for (let i = 0; i < 24; i++) {
@@ -336,7 +386,10 @@ export function MobileEditor({
     style.italic,
     style.linePreset,
     style.align,
+    style.bgMode,
+    style.emojiFamily,
     displaySize,
+    fontReady,
     // The keyboard takes half the stage: re-fit, or the caret ends up under it.
     keyboardOffset,
   ])
@@ -352,23 +405,9 @@ export function MobileEditor({
       if (displaySize !== style.size) setDisplaySize(style.size)
       return
     }
-    const probe = document.createElement("canvas").getContext("2d")
-    if (!probe) return
-    const pad = canvasPadding(style, BASE_PADDING)
-    const target = Math.max(1, stageW - pad * 2)
-    let size = style.size
     const placeholder = t("panel.text.placeholder")
     const drawText = text.length === 0 ? placeholder : text
-    for (let i = 0; i < 24; i++) {
-      // measureText sets the probe font itself and is emoji-run aware, so the
-      // fitted size accounts for emoji glyph widths exactly as draw() will.
-      const metrics = measureText(probe, drawText, { ...style, size })
-      if (metrics.inkWidth <= target) break
-      const ratio = target / metrics.inkWidth
-      const next = Math.max(10, Math.floor(size * ratio * 0.97))
-      if (next === size) break
-      size = next
-    }
+    const size = fitTextSize(drawText, style, stageW)
     if (size !== displaySize) setDisplaySize(size)
   }, [
     editing,
@@ -430,7 +469,7 @@ export function MobileEditor({
   const family = getFamily(style.family)
   const variant = resolveVariant(family, style.bold, style.italic)
   const cssFamily = fontCssFamily(style.family, variant)
-  const { fg, bg } = resolveColors(style)
+  const { fg, bg, outline } = resolveColors(style)
   const canBold = hasVariant(family, true, style.italic)
   const canItalic = hasVariant(family, style.bold, true)
 
@@ -458,7 +497,7 @@ export function MobileEditor({
   return (
     <div
       className="relative h-full w-full overflow-hidden"
-      style={{ ...checkerBackgroundStyle(style.color), top: panY }}
+      style={{ ...checkerBackgroundStyle(edgeColor(style)), top: panY }}
     >
       {/* Stage — shared bounds for preview canvas + edit textarea so visuals match */}
       <div
@@ -498,8 +537,10 @@ export function MobileEditor({
               backgroundColor: bg ?? "transparent",
               borderRadius: bg ? 12 : 0,
               // Same gap the final render uses, so switching between editing
-              // and preview doesn't move the text relative to the bg edge.
-              padding: `${canvasPadding(style, BASE_PADDING)}px`,
+              // and preview doesn't move the text relative to the bg edge. With
+              // an outline the textarea carries it instead: it clips whatever
+              // is drawn past its own edge.
+              padding: outline ? 0 : `${canvasPadding(style, BASE_PADDING)}px`,
               boxSizing: "border-box",
             }}
           >
@@ -529,9 +570,12 @@ export function MobileEditor({
                 lineHeight: styleLineHeight(style),
                 color: fg,
                 textAlign: style.align,
-                caretColor: fg,
+                // Next to a glyph the caret stands on the outline; on an empty
+                // line it stands on the bare backdrop.
+                caretColor: outline && /(^|\n)$/.test(text) ? outline : fg,
                 whiteSpace: "pre",
-                padding: 0,
+                textShadow: outline ? outlineTextShadow(outline) : "none",
+                padding: outline ? canvasPadding(effective, BASE_PADDING) : 0,
                 margin: 0,
                 scrollbarWidth: "none",
               }}
@@ -553,7 +597,7 @@ export function MobileEditor({
           }}
           aria-label={t("action.done")}
           title={t("action.done")}
-          className="pointer-events-auto absolute left-2 top-2 z-30 inline-flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md ring-1 ring-black/10"
+          className="pointer-events-auto absolute left-2 top-2 z-30 inline-flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md ring-2 ring-background/85"
         >
           <Check className="h-4 w-4" />
         </button>
@@ -996,11 +1040,28 @@ function BgIcon({
       />
     )
   }
+  if (mode === "complement-text") {
+    return (
+      <span
+        className="inline-block h-4 w-4 rounded-sm"
+        style={{ backgroundColor: color }}
+      />
+    )
+  }
+  const [fill, outline] =
+    mode === "complement-outline" ? [color, complement] : [complement, color]
+  const letterA = "M4 13 8 3l4 10M5.4 9.6h5.2"
   return (
-    <span
-      className="inline-block h-4 w-4 rounded-sm"
-      style={{ backgroundColor: color }}
-    />
+    <svg
+      viewBox="0 0 16 16"
+      className="h-[18px] w-[18px]"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={letterA} stroke={outline} strokeWidth={6} />
+      <path d={letterA} stroke={fill} strokeWidth={2.2} />
+    </svg>
   )
 }
 

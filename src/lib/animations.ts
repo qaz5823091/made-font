@@ -5,7 +5,10 @@ import {
   layoutCurvedText,
   measureStyledLine,
   measureText,
+  outlineRadius,
+  paintText,
   resolveColors,
+  type PaintPass,
 } from "./canvas"
 import { segmentGraphemes } from "./emojiFonts"
 import { stylePx, styleLineHeight, type TextStyle } from "./types"
@@ -76,6 +79,8 @@ function fitScaleForAnimation(
  * The canvas is expected to be pre-sized to `width` x `height`; we clear it,
  * fill the background (if the style has one), and apply the animation's
  * per-kind transform around the canvas center before drawing the text.
+ *
+ * `hardAlpha` makes the text either fully visible or gone, never in between.
  */
 export function drawAnimationFrame(
   ctx: CanvasRenderingContext2D,
@@ -85,8 +90,9 @@ export function drawAnimationFrame(
   height: number,
   kind: AnimationKind,
   t: number,
+  { hardAlpha = false }: { hardAlpha?: boolean } = {},
 ): void {
-  const { fg, bg } = resolveColors(style)
+  const { bg } = resolveColors(style)
   // Background fill (or clear for transparent).
   if (bg) {
     ctx.fillStyle = bg
@@ -104,10 +110,11 @@ export function drawAnimationFrame(
   // on the shorter canvas side so rectangular-but-square-ish canvases still
   // bound rotation correctly.
   const minSide = Math.min(width, height)
+  const outlineRoom = outlineRadius(style) * 2
   const fitScale = fitScaleForAnimation(
     kind,
-    metrics.inkWidth,
-    metrics.height,
+    metrics.inkWidth + outlineRoom,
+    metrics.height + outlineRoom,
     minSide,
     fontPx,
   )
@@ -138,7 +145,8 @@ export function drawAnimationFrame(
     }
     case "fade": {
       // Fade out then in across the loop so the GIF has clear start/end frames.
-      ctx.globalAlpha = 0.15 + 0.85 * (Math.sin(t * Math.PI * 2) + 1) / 2
+      const alpha = 0.15 + 0.85 * (Math.sin(t * Math.PI * 2) + 1) / 2
+      ctx.globalAlpha = hardAlpha ? Math.round(alpha) : alpha
       break
     }
     case "marquee": {
@@ -156,7 +164,6 @@ export function drawAnimationFrame(
     }
   }
 
-  ctx.fillStyle = fg
   ctx.textBaseline = "middle"
   ctx.textAlign = "center"
   // Animation frames always center the text around the canvas origin, ignoring
@@ -164,13 +171,22 @@ export function drawAnimationFrame(
   // a centered variant instead of mutating ctx.textAlign behind its back.
   const centered: TextStyle =
     style.align === "center" ? style : { ...style, align: "center" }
+  // GIF pixels are either opaque or fully transparent, which turns the soft
+  // edge of a shadow into a dirty fringe. Preview without it too, so the export
+  // looks like what was on screen.
+  const noShadow = { shadow: false }
 
   if (style.curve !== 0) {
     // Reuse the curved-text layout so the slider keeps working in animation
     // mode. The layout's `draw` paints around its own origin (top-left of
     // the layout bbox), so we shift to the bbox's center.
     const layout = layoutCurvedText(ctx, text || " ", style, style.curve)
-    layout.draw(ctx, -layout.width / 2, -layout.height / 2)
+    paintText(
+      ctx,
+      style,
+      (c, pass) => layout.draw(c, -layout.width / 2, -layout.height / 2, pass),
+      noShadow,
+    )
   } else if (kind === "wave") {
     // Per-character vertical sine. Each glyph wobbles based on its index so
     // the wave actually propagates across the text rather than translating
@@ -183,20 +199,26 @@ export function drawAnimationFrame(
       Math.max(measureStyledLine(ctx, c, centered).width, 1),
     )
     const totalW = widths.reduce((a, b) => a + b, 0)
-    let cursor = -totalW / 2
     const amp = fontPx * 0.15
-    for (let i = 0; i < chars.length; i++) {
-      const phase = t * Math.PI * 2 - (i / Math.max(1, chars.length - 1)) * Math.PI * 2
-      const dy = Math.sin(phase) * amp
-      drawStyledLine(ctx, chars[i], centered, cursor + widths[i] / 2, dy)
-      cursor += widths[i]
+    const drawWave = (c: CanvasRenderingContext2D, pass: PaintPass) => {
+      let cursor = -totalW / 2
+      for (let i = 0; i < chars.length; i++) {
+        const phase = t * Math.PI * 2 - (i / Math.max(1, chars.length - 1)) * Math.PI * 2
+        const dy = Math.sin(phase) * amp
+        drawStyledLine(c, chars[i], centered, cursor + widths[i] / 2, dy, pass)
+        cursor += widths[i]
+      }
     }
+    paintText(ctx, centered, drawWave, noShadow)
   } else {
-    let cursorY = -metrics.height / 2 + metrics.lineHeightPx / 2
-    for (const line of metrics.lines) {
-      drawStyledLine(ctx, line, centered, 0, cursorY)
-      cursorY += metrics.lineHeightPx
+    const drawLines = (c: CanvasRenderingContext2D, pass: PaintPass) => {
+      let cursorY = -metrics.height / 2 + metrics.lineHeightPx / 2
+      for (const line of metrics.lines) {
+        drawStyledLine(c, line, centered, 0, cursorY, pass)
+        cursorY += metrics.lineHeightPx
+      }
     }
+    paintText(ctx, centered, drawLines, noShadow)
   }
 
   ctx.restore()
